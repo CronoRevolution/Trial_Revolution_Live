@@ -92,6 +92,40 @@ html,body{min-height:100%;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI
 /* VIEWS */
 .view{display:none;}.view.active{display:block;}
 
+/* ── Transición: la tarjeta que se abre ──────────────────────────────────
+   Pablo, 6 dic: «que cada subapartado sean como tarjetas y una transición
+   acorde». Al tocar una categoría o un piloto, la pantalla nueva se abre
+   desde el trozo de pantalla que se ha tocado, como si la tarjeta creciera.
+
+   Se anima clip-path y no un scale: escalar una pantalla entera deforma el
+   texto mientras dura y en un móvil modesto se ve el borrón. El recorte sólo
+   descubre, no deforma. Las medidas de dónde estaba la tarjeta entran por
+   variables CSS, que las pone el JS.
+
+   Las clases se quitan solas al acabar (y hay una red de seguridad por si la
+   animación no llega a terminar): si una clase de animación se quedara
+   pegada, la pantalla se quedaría recortada y el público no vería nada. */
+@keyframes trAbreTarjeta{
+  from{ clip-path:inset(var(--trT,0px) var(--trR,0px) var(--trB,0px) var(--trL,0px) round 16px); opacity:.55; }
+  to  { clip-path:inset(0px 0px 0px 0px round 0px); opacity:1; }
+}
+@keyframes trVuelve{
+  from{ opacity:0; transform:scale(1.015); }
+  to  { opacity:1; transform:none; }
+}
+.view.tr-abre  { animation:trAbreTarjeta .26s cubic-bezier(.22,.61,.36,1) both; }
+.view.tr-vuelve{ animation:trVuelve .18s ease-out both; }
+
+/* Quien ha pedido menos movimiento en su móvil, no lo tiene. Y si el
+   navegador no sabe animar clip-path, no se anima: la pantalla aparece y ya,
+   que es exactamente lo que hacía antes. */
+@media (prefers-reduced-motion: reduce){
+  .view.tr-abre, .view.tr-vuelve{ animation:none !important; }
+}
+@supports not (clip-path: inset(1px 1px 1px 1px round 1px)){
+  .view.tr-abre{ animation:trVuelve .18s ease-out both; }
+}
+
 /* WAITING */
 #vWait{display:flex;flex-direction:column;align-items:center;justify-content:center;
   min-height:70vh;gap:16px;padding:40px 20px;text-align:center;}
@@ -574,7 +608,7 @@ const POLL_MS  = 30000;
 // corregido o uno viejo que su navegador tenia en memoria desde la prueba
 // anterior. Se ve en la pantalla de entrada y en el pie de la portada: basta
 // preguntarle a quien reporta un fallo "que numero pone abajo".
-const APP_VER = '2026.11.22.1';
+const APP_VER = '2026.12.06.1';
 // El hash tal y como llego: el arranque lo reescribe, y #diag se perderia.
 const _HASH0 = location.hash || '';
 
@@ -1551,6 +1585,47 @@ function _marcaHistoria(estado, hash) {
   }
 }
 
+// Dónde estaba lo que se acaba de tocar. Se recoge en captura y para
+// cualquier «tarjeta» de la app, así no hay que tocar cada manejador de clic
+// uno por uno —y los que se añadan mañana funcionan solos—.
+let _toqueTarjeta = null;
+document.addEventListener('click', e => {
+  const t = e.target;
+  const c = t && t.closest && t.closest('.ctile, .prow, .strow, .favrow, .fav-chip');
+  if (c) _toqueTarjeta = { r: c.getBoundingClientRect(), ts: Date.now() };
+}, true);
+
+function _animaVista(el){
+  if (!el) return;
+  el.classList.remove('tr-abre', 'tr-vuelve');
+  let reduce = false;
+  try { reduce = matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) {}
+  if (reduce) return;
+
+  // Sólo se abre «desde la tarjeta» si de verdad se viene de tocar una hace
+  // nada. Si se llega por el botón de atrás, por el historial o porque la
+  // mesa ha publicado algo, no hay tarjeta de la que salir.
+  const reciente = _toqueTarjeta && (Date.now() - _toqueTarjeta.ts) < 600;
+  if (reciente) {
+    const v = el.getBoundingClientRect(), r = _toqueTarjeta.r;
+    const px = n => Math.max(0, Math.round(n)) + 'px';
+    el.style.setProperty('--trT', px(r.top - v.top));
+    el.style.setProperty('--trL', px(r.left - v.left));
+    el.style.setProperty('--trR', px(v.right - r.right));
+    el.style.setProperty('--trB', px(v.bottom - r.bottom));
+    el.classList.add('tr-abre');
+  } else {
+    el.classList.add('tr-vuelve');
+  }
+  _toqueTarjeta = null;
+
+  const limpia = () => el.classList.remove('tr-abre', 'tr-vuelve');
+  el.addEventListener('animationend', limpia, { once: true });
+  // Red de seguridad: si la animación no llega a terminar (pestaña al fondo,
+  // navegador que no la soporta), la clase no se puede quedar puesta.
+  setTimeout(limpia, 800);
+}
+
 function navigate(view, pushState=true, motivo='') {
   const _antes = (document.querySelector('.view.active') || {}).id || '—';
   if (_antes !== ({home:'vHome',cat:'vCat',pilot:'vPilot'}[view] || ''))
@@ -1585,6 +1660,7 @@ function navigate(view, pushState=true, motivo='') {
     if(pushState) _marcaHistoria({view:'pilot',cat:_selCat,dorsal:_selPilot.dorsal}, '#pilot-'+_selPilot.dorsal);
   }
   window.scrollTo(0,0);
+  _animaVista(document.querySelector('.view.active'));
 }
 
 function goBack(){
